@@ -1,0 +1,47 @@
+package com.niklas.localai.phototagger.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+data class AppSettings(
+    val apiUrl: String = "http://192.168.1.x:1234",
+    val model: String = "google/gemma-4",
+    val skipTagged: Boolean = false,
+    val appendTags: Boolean = false,
+)
+
+class SettingsRepository(private val context: Context) {
+    private object Keys {
+        val API_URL = stringPreferencesKey("api_url")
+        val MODEL = stringPreferencesKey("model")
+        val SKIP_TAGGED = booleanPreferencesKey("skip_tagged")
+        val APPEND_TAGS = booleanPreferencesKey("append_tags")
+    }
+
+    val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        AppSettings(
+            apiUrl = prefs[Keys.API_URL] ?: AppSettings().apiUrl,
+            model = prefs[Keys.MODEL] ?: AppSettings().model,
+            skipTagged = prefs[Keys.SKIP_TAGGED] ?: false,
+            appendTags = prefs[Keys.APPEND_TAGS] ?: false,
+        )
+    }
+
+    suspend fun save(settings: AppSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.API_URL] = settings.apiUrl
+            prefs[Keys.MODEL] = settings.model
+            prefs[Keys.SKIP_TAGGED] = settings.skipTagged
+            prefs[Keys.APPEND_TAGS] = settings.appendTags
+        }
+    }
+}

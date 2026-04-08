@@ -1,3 +1,12 @@
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Heap dump files
+*.hprof
+
+.kotlin/
+.gradle/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
