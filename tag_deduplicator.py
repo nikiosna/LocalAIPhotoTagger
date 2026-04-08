@@ -1,633 +1,585 @@
 #!/usr/bin/env python3
 """
-Embedding-Based Tag Deduplicator Script
+Embedding-Based Tag Deduplicator.
 
-This script uses text embeddings to identify semantically similar tags across images
-and automatically deduplicate them based on configurable similarity thresholds.
+Scans all images in a directory, collects every unique XMP Subject tag,
+computes text embeddings for semantic similarity, clusters similar tags
+via DBSCAN, and rewrites the metadata so that each cluster uses a single
+representative tag.
+
+Requires:
+    - A running embedding model server (OpenAI-compatible ``/v1/embeddings``)
+    - ``exiftool`` on PATH
+    - Python packages: requests, numpy, scikit-learn
 """
 
-import json
-import requests
 import argparse
-import subprocess
-import numpy as np
-from pathlib import Path
-from typing import List, Dict, Set, Optional, Tuple, Any
+import json
 import logging
-from collections import defaultdict, Counter
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+import numpy as np
+import requests  # type: ignore
 from sklearn.cluster import DBSCAN
 from sklearn.metrics.pairwise import cosine_similarity
-import itertools
 
-# Configure logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+from lib.image_utils import scan_directory_for_images
+from lib.metadata import read_xmp_tags, write_xmp_tags
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+)
 logger = logging.getLogger(__name__)
 
-class EmbeddingTagDeduplicator:
-    """Advanced tag deduplicator using text embeddings for semantic similarity."""
 
-    def __init__(self, 
-                 embedding_api_url: str = "http://localhost:1234",
-                 embedding_model: str = "text-embedding-nomic-embed-text-v1.5",
-                 similarity_threshold: float = 0.2,
-                 min_cluster_size: int = 2,
-                 batch_size: int = 100):
-        """
-        Initialize the embedding-based tag deduplicator.
-        
+# ---------------------------------------------------------------------------
+# Deduplicator
+# ---------------------------------------------------------------------------
+
+class EmbeddingTagDeduplicator:
+    """Deduplicate image tags using text-embedding semantic similarity."""
+
+    def __init__(
+        self,
+        embedding_api_url: str = "http://localhost:1234",
+        embedding_model: str = "text-embedding-nomic-embed-text-v1.5",
+        similarity_threshold: float = 0.2,
+        min_cluster_size: int = 2,
+        batch_size: int = 100,
+    ):
+        """Initialise the deduplicator.
+
         Args:
-            embedding_api_url: URL for the embedding API
-            embedding_model: Name of the embedding model to use
-            similarity_threshold: Cosine similarity threshold for grouping tags (0.0-1.0)
-            min_cluster_size: Minimum number of tags required to form a cluster
-            batch_size: Number of tags to process in each embedding batch
+            embedding_api_url: Base URL of the embedding API server.
+            embedding_model: Embedding model identifier.
+            similarity_threshold: Cosine similarity threshold for grouping
+                tags (0.0–1.0). Higher values require more similarity.
+            min_cluster_size: Minimum tags needed to form a cluster.
+            batch_size: Tags per embedding API request.
         """
         self.embedding_api_url = embedding_api_url
         self.embedding_model = embedding_model
         self.similarity_threshold = similarity_threshold
         self.min_cluster_size = min_cluster_size
         self.batch_size = batch_size
-        
-        # Supported image formats
-        self.supported_formats = {'.jpg', '.jpeg', '.tiff', '.tif', '.png', '.bmp', '.webp'}
-        
-        # Cache for embeddings to avoid recomputation
         self.embedding_cache: Dict[str, np.ndarray] = {}
-        
-        logger.info(f"Initialized EmbeddingTagDeduplicator with similarity threshold: {similarity_threshold}")
+
+        logger.info(
+            f"Initialized deduplicator "
+            f"(threshold={similarity_threshold})"
+        )
+
+    # ------------------------------------------------------------------
+    # Embedding helpers
+    # ------------------------------------------------------------------
 
     def get_embeddings(self, texts: List[str]) -> List[np.ndarray]:
-        """
-        Get embeddings for a list of texts, using cache when possible.
-        
+        """Return embedding vectors for *texts*, using a local cache.
+
         Args:
-            texts: List of text strings to embed
-            
+            texts: Strings to embed.
+
         Returns:
-            List of embedding vectors as numpy arrays
+            List of numpy arrays in the same order as *texts*.
         """
-        # Check cache first
-        cached_embeddings = []
-        uncached_texts = []
-        uncached_indices = []
-        
+        cached: List[Tuple[int, np.ndarray]] = []
+        uncached_texts: List[str] = []
+        uncached_indices: List[int] = []
+
         for i, text in enumerate(texts):
             if text in self.embedding_cache:
-                cached_embeddings.append((i, self.embedding_cache[text]))
+                cached.append((i, self.embedding_cache[text]))
             else:
                 uncached_texts.append(text)
                 uncached_indices.append(i)
-        
-        # Get embeddings for uncached texts
-        new_embeddings = []
+
+        new: List[Tuple[int, np.ndarray]] = []
         if uncached_texts:
-            try:
-                logger.debug(f"Getting embeddings for {len(uncached_texts)} new texts")
-                url = f"{self.embedding_api_url}/v1/embeddings"
-                response = requests.post(
-                    url,
-                    json={
-                        "model": self.embedding_model,
-                        "input": uncached_texts
-                    },
-                    timeout=60
-                )
-                response.raise_for_status()
-                
-                embedding_data = response.json()["data"]
-                for i, data in enumerate(embedding_data):
-                    embedding = np.array(data["embedding"])
-                    
-                    # Validate embedding
-                    if len(embedding) == 0:
-                        logger.error(f"Received empty embedding for text: '{uncached_texts[i]}'")
-                        raise ValueError(f"Empty embedding received for text: '{uncached_texts[i]}'")
-                    
-                    if np.any(np.isnan(embedding)) or np.any(np.isinf(embedding)):
-                        logger.error(f"Received invalid embedding (NaN/inf) for text: '{uncached_texts[i]}'")
-                        raise ValueError(f"Invalid embedding (NaN/inf) received for text: '{uncached_texts[i]}'")
-                    
-                    text = uncached_texts[i]
-                    # Cache the embedding
-                    self.embedding_cache[text] = embedding
-                    new_embeddings.append((uncached_indices[i], embedding))
-                    
-            except Exception as e:
-                logger.error(f"Failed to get embeddings: {e}")
-                raise
-        
-        # Combine cached and new embeddings in correct order
-        all_embeddings = cached_embeddings + new_embeddings
-        all_embeddings.sort(key=lambda x: x[0])  # Sort by original index
-        
-        return [embedding for _, embedding in all_embeddings]
+            logger.debug(
+                f"Requesting embeddings for {len(uncached_texts)} texts"
+            )
+            url = f"{self.embedding_api_url}/v1/embeddings"
+            response = requests.post(
+                url,
+                json={
+                    "model": self.embedding_model,
+                    "input": uncached_texts,
+                },
+                timeout=60,
+            )
+            response.raise_for_status()
 
-    def calculate_similarity_matrix(self, embeddings: List[np.ndarray]) -> np.ndarray:
-        """
-        Calculate cosine similarity matrix for embeddings.
-        
-        Args:
-            embeddings: List of embedding vectors
-            
-        Returns:
-            Similarity matrix as numpy array
-        """
-        if not embeddings:
-            return np.array([])
-        
-        # Stack embeddings into matrix
-        embedding_matrix = np.vstack(embeddings)
-        
-        # Check for invalid values in embeddings
-        if np.any(np.isnan(embedding_matrix)) or np.any(np.isinf(embedding_matrix)):
-            logger.error("Found NaN or infinite values in embeddings")
-            raise ValueError("Invalid values (NaN or inf) found in embeddings")
-        
-        # Normalize embeddings to ensure valid cosine similarity calculation
-        # This prevents numerical issues with very small or zero-norm vectors
-        norms = np.linalg.norm(embedding_matrix, axis=1, keepdims=True)
-        zero_norm_mask = norms.flatten() == 0
-        
-        if np.any(zero_norm_mask):
-            logger.warning(f"Found {np.sum(zero_norm_mask)} zero-norm embeddings, replacing with small random values")
-            # Replace zero-norm vectors with small random vectors
-            for i in np.where(zero_norm_mask)[0]:
-                embedding_matrix[i] = np.random.normal(0, 1e-8, embedding_matrix.shape[1])
-            # Recalculate norms
-            norms = np.linalg.norm(embedding_matrix, axis=1, keepdims=True)
-        
-        # Normalize embeddings
-        normalized_embeddings = embedding_matrix / norms
-        
-        # Calculate cosine similarity
-        similarity_matrix = cosine_similarity(normalized_embeddings)
-        
-        # Ensure similarity values are in valid range [-1, 1]
-        similarity_matrix = np.clip(similarity_matrix, -1.0, 1.0)
-        
-        # Check for invalid values in similarity matrix
-        if np.any(np.isnan(similarity_matrix)) or np.any(np.isinf(similarity_matrix)):
-            logger.error("Found NaN or infinite values in similarity matrix")
-            raise ValueError("Invalid values (NaN or inf) found in similarity matrix")
-        
-        return similarity_matrix
+            for j, item in enumerate(response.json()["data"]):
+                emb = np.array(item["embedding"])
+                if len(emb) == 0 or np.any(np.isnan(emb)) or np.any(np.isinf(emb)):
+                    raise ValueError(
+                        f"Invalid embedding for '{uncached_texts[j]}'"
+                    )
+                self.embedding_cache[uncached_texts[j]] = emb
+                new.append((uncached_indices[j], emb))
 
-    def find_similar_tag_clusters(self, tags: List[str], embeddings: List[np.ndarray]) -> List[List[int]]:
-        """
-        Find clusters of similar tags using DBSCAN clustering.
-        
+        combined = cached + new
+        combined.sort(key=lambda x: x[0])
+        return [emb for _, emb in combined]
+
+    # ------------------------------------------------------------------
+    # Clustering
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _similarity_matrix(embeddings: List[np.ndarray]) -> np.ndarray:
+        """Compute a cosine-similarity matrix from embedding vectors."""
+        mat = np.vstack(embeddings)
+        norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        zero_mask = norms.flatten() == 0
+        if np.any(zero_mask):
+            for idx in np.where(zero_mask)[0]:
+                mat[idx] = np.random.normal(0, 1e-8, mat.shape[1])
+            norms = np.linalg.norm(mat, axis=1, keepdims=True)
+        normed = mat / norms
+        sim = cosine_similarity(normed)
+        return np.clip(sim, -1.0, 1.0)
+
+    def find_clusters(
+        self,
+        tags: List[str],
+        embeddings: List[np.ndarray],
+    ) -> List[List[int]]:
+        """Find tag clusters via DBSCAN on cosine distance.
+
         Args:
-            tags: List of tag strings
-            embeddings: List of corresponding embedding vectors
-            
+            tags: Tag strings.
+            embeddings: Corresponding embedding vectors.
+
         Returns:
-            List of clusters, where each cluster is a list of tag indices
+            List of clusters (each a list of tag indices).
         """
         if len(tags) < self.min_cluster_size:
             return []
-        
-        # Calculate similarity matrix
-        similarity_matrix = self.calculate_similarity_matrix(embeddings)
-        
-        # Convert similarity to distance (1 - similarity)
-        distance_matrix = 1 - similarity_matrix
-        
-        # Validate distance matrix
-        if np.any(distance_matrix < 0):
-            logger.error("Distance matrix contains negative values")
-            logger.debug(f"Min distance: {np.min(distance_matrix)}, Max distance: {np.max(distance_matrix)}")
-            logger.debug(f"Similarity matrix range: [{np.min(similarity_matrix)}, {np.max(similarity_matrix)}]")
-            raise ValueError("Distance matrix contains negative values")
-        
-        if np.any(np.isnan(distance_matrix)) or np.any(np.isinf(distance_matrix)):
-            logger.error("Distance matrix contains NaN or infinite values")
-            raise ValueError("Distance matrix contains invalid values (NaN or inf)")
-        
-        # Use DBSCAN for clustering
-        # eps is the maximum distance between samples in the same cluster
+
+        sim = self._similarity_matrix(embeddings)
+        dist = 1 - sim
+        if np.any(dist < 0) or np.any(np.isnan(dist)):
+            raise ValueError("Invalid distance matrix")
+
         eps = 1 - self.similarity_threshold
-        clustering = DBSCAN(eps=eps, min_samples=self.min_cluster_size, metric='precomputed')
-        cluster_labels = clustering.fit_predict(distance_matrix)
-        
-        # Group indices by cluster label
-        clusters = defaultdict(list)
-        for idx, label in enumerate(cluster_labels):
-            if label != -1:  # -1 indicates noise/outlier
-                clusters[label].append(idx)
-        
-        # Convert to list of clusters
-        cluster_list = [cluster for cluster in clusters.values() if len(cluster) >= self.min_cluster_size]
-        
-        logger.info(f"Found {len(cluster_list)} clusters from {len(tags)} tags")
-        for i, cluster in enumerate(cluster_list):
-            cluster_tags = [tags[idx] for idx in cluster]
-            logger.debug(f"Cluster {i}: {cluster_tags}")
-        
-        return cluster_list
+        labels = DBSCAN(
+            eps=eps,
+            min_samples=self.min_cluster_size,
+            metric="precomputed",
+        ).fit_predict(dist)
 
-    def select_best_representative_tag(self, tag_indices: List[int], tags: List[str], 
-                                     tag_frequencies: Dict[str, int]) -> str:
-        """
-        Select the best representative tag from a cluster.
-        
-        Selection criteria (in order of priority):
-        1. Most frequent tag (appears in most images)
-        2. Shortest tag (more concise)
-        3. Alphabetically first (consistent ordering)
-        
-        Args:
-            tag_indices: Indices of tags in the cluster
-            tags: List of all tags
-            tag_frequencies: Dictionary mapping tags to their frequency counts
-            
-        Returns:
-            The selected representative tag
-        """
-        cluster_tags = [tags[idx] for idx in tag_indices]
-        
-        # Sort by frequency (descending), then by length (ascending), then alphabetically
-        def sort_key(tag):
-            frequency = tag_frequencies.get(tag, 0)
-            return (-frequency, len(tag), tag.lower())
-        
-        sorted_tags = sorted(cluster_tags, key=sort_key)
-        selected_tag = sorted_tags[0]
-        
-        logger.debug(f"Selected '{selected_tag}' as representative from: {cluster_tags}")
-        return selected_tag
+        buckets: Dict[int, List[int]] = defaultdict(list)
+        for idx, label in enumerate(labels):
+            if label != -1:
+                buckets[label].append(idx)
 
-    def create_tag_mapping(self, tags: List[str], tag_frequencies: Dict[str, int]) -> Dict[str, str]:
+        clusters = [
+            c for c in buckets.values() if len(c) >= self.min_cluster_size
+        ]
+        logger.info(f"Found {len(clusters)} clusters from {len(tags)} tags")
+        return clusters
+
+    # ------------------------------------------------------------------
+    # Representative selection
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _select_representative(
+        indices: List[int],
+        tags: List[str],
+        freqs: Dict[str, int],
+    ) -> str:
+        """Pick the best representative tag from a cluster.
+
+        Priority: highest frequency → shortest → alphabetically first.
         """
-        Create a mapping from old tags to new tags based on embedding similarity.
-        
+        cluster_tags = [tags[i] for i in indices]
+        cluster_tags.sort(key=lambda t: (-freqs.get(t, 0), len(t), t.lower()))
+        return cluster_tags[0]
+
+    # ------------------------------------------------------------------
+    # Mapping
+    # ------------------------------------------------------------------
+
+    def create_tag_mapping(
+        self,
+        tags: List[str],
+        freqs: Dict[str, int],
+    ) -> Dict[str, str]:
+        """Build old→new tag mapping using embedding similarity.
+
         Args:
-            tags: List of unique tags
-            tag_frequencies: Dictionary mapping tags to their frequency counts
-            
+            tags: Unique tag strings.
+            freqs: Tag → occurrence count.
+
         Returns:
-            Dictionary mapping old tags to new representative tags
+            Dict mapping tags that should be replaced to their
+            representative tag.
         """
         if not tags:
             return {}
-        
+
         logger.info(f"Creating tag mapping for {len(tags)} unique tags")
-        
-        # Process tags in batches to avoid memory issues
-        all_embeddings = []
+
+        all_embs: List[np.ndarray] = []
         for i in range(0, len(tags), self.batch_size):
-            batch_tags = tags[i:i + self.batch_size]
-            batch_embeddings = self.get_embeddings(batch_tags)
-            all_embeddings.extend(batch_embeddings)
-        
-        # Find clusters of similar tags
-        clusters = self.find_similar_tag_clusters(tags, all_embeddings)
-        
-        # Create mapping from clusters
-        tag_mapping = {}
+            batch = tags[i : i + self.batch_size]
+            all_embs.extend(self.get_embeddings(batch))
+
+        clusters = self.find_clusters(tags, all_embs)
+
+        mapping: Dict[str, str] = {}
         for cluster in clusters:
-            representative_tag = self.select_best_representative_tag(cluster, tags, tag_frequencies)
-            
-            for tag_idx in cluster:
-                old_tag = tags[tag_idx]
-                if old_tag != representative_tag:
-                    tag_mapping[old_tag] = representative_tag
-        
-        logger.info(f"Created mapping for {len(tag_mapping)} tags into {len(clusters)} clusters")
-        return tag_mapping
+            rep = self._select_representative(cluster, tags, freqs)
+            for idx in cluster:
+                old = tags[idx]
+                if old != rep:
+                    mapping[old] = rep
 
-    def get_existing_xmp_tags(self, image_path: Path) -> List[str]:
-        """Read existing XMP Subject tags from an image using exiftool."""
-        try:
-            result = subprocess.run(['exiftool', '-j', '-xmp:subject', str(image_path)],
-                                  capture_output=True, text=True, check=True)
-            data = json.loads(result.stdout)
-            if data and len(data) > 0:
-                subject = data[0].get('Subject', [])
-                if isinstance(subject, list):
-                    return subject
-                elif isinstance(subject, str):
-                    # Fallback for comma-separated strings
-                    return [tag.strip() for tag in subject.split(',') if tag.strip()]
-            return []
-        except Exception as e:
-            logger.debug(f"Could not read XMP tags from {image_path}: {e}")
-            return []
+        logger.info(
+            f"Mapping: {len(mapping)} tags → {len(clusters)} clusters"
+        )
+        return mapping
 
-    def write_tags_to_xmp(self, image_path: Path, tags: List[str]) -> bool:
-        """Write tags to the image's XMP Subject field using exiftool."""
-        if not tags:
-            return False
+    # ------------------------------------------------------------------
+    # Tag collection
+    # ------------------------------------------------------------------
 
-        try:
-            # Prepare the tag arguments for exiftool with proper quoting
-            tag_args = []
-            for tag in tags:
-                tag_args.append(f'-xmp:subject+={tag}')
-            
-            # First, clear existing XMP subject tags
-            clear_cmd = ['exiftool', '-overwrite_original', '-xmp:subject=', str(image_path)]
-            subprocess.run(clear_cmd, capture_output=True, text=True, check=True)
-            
-            # Then add new tags
-            if tag_args:
-                write_cmd = ['exiftool', '-overwrite_original'] + tag_args + [str(image_path)]
-                subprocess.run(write_cmd, capture_output=True, text=True, check=True)
-            
-            logger.debug(f"Successfully updated XMP tags for {image_path}")
-            return True
-            
-        except subprocess.CalledProcessError as e:
-            logger.error(f"Failed to write XMP tags to {image_path}: {e}")
-            return False
-        except Exception as e:
-            logger.error(f"Error writing XMP tags to {image_path}: {e}")
-            return False
+    def collect_all_tags(
+        self,
+        input_dir: Path,
+    ) -> Tuple[Dict[str, Set[str]], Dict[str, int]]:
+        """Collect every XMP Subject tag from all images.
 
-    def is_supported_image(self, file_path: Path) -> bool:
-        """Check if the file is a supported image format."""
-        return file_path.suffix.lower() in self.supported_formats
+        Args:
+            input_dir: Root directory to scan.
 
-    def collect_all_tags(self, input_dir: Path) -> Tuple[Dict[str, Set[str]], Dict[str, int]]:
-        """
-        Collect all tags from all images in the directory.
-        
         Returns:
-            Tuple of (tag_to_files_mapping, tag_frequencies)
+            Tuple of (tag→set_of_file_paths, tag→frequency).
         """
-        logger.info(f"Collecting tags from all images in: {input_dir}")
-        
-        if not input_dir.exists() or not input_dir.is_dir():
-            logger.error(f"Invalid input directory: {input_dir}")
-            return {}, {}
-        
-        # Find all image files recursively
-        image_files: List[Path] = []
-        for ext in self.supported_formats:
-            pattern = f"**/*{ext}"
-            image_files.extend(input_dir.rglob(pattern))
-            pattern_upper = f"**/*{ext.upper()}"
-            image_files.extend(input_dir.rglob(pattern_upper))
-        
-        # Remove duplicates and ensure they are files
-        image_files = list(set([p for p in image_files if p.is_file()]))
-        
+        image_files = scan_directory_for_images(input_dir)
         if not image_files:
-            logger.warning("No supported image files found.")
             return {}, {}
 
-        logger.info(f"Found {len(image_files)} images to analyze")
-        
-        # Collect tags from all images
-        tag_to_files = defaultdict(set)
-        tag_counter: Counter[str] = Counter()
-        
-        for image_path in image_files:
-            try:
-                tags = self.get_existing_xmp_tags(image_path)
-                if tags:
-                    logger.debug(f"Found {len(tags)} tags in {image_path}: {tags}")
-                    for tag in tags:
-                        tag_to_files[tag].add(str(image_path))
-                        tag_counter[tag] += 1
-                else:
-                    logger.debug(f"No tags found in {image_path}")
-            except Exception as e:
-                logger.error(f"Error reading tags from {image_path}: {e}")
-        
-        tag_frequencies = dict(tag_counter)
-        logger.info(f"Collected {len(tag_frequencies)} unique tags from {len(image_files)} images")
-        
-        return dict(tag_to_files), tag_frequencies
+        tag_to_files: Dict[str, Set[str]] = defaultdict(set)
+        counter: Counter[str] = Counter()
 
-    def apply_tag_changes(self, input_dir: Path, tag_mapping: Dict[str, str], 
-                         tag_to_files: Dict[str, Set[str]]) -> Dict[str, int]:
-        """Apply tag changes to all affected images."""
-        logger.info(f"Applying tag changes to images...")
-        
-        # Group files by the changes they need
-        files_to_update = set()
-        for old_tag in tag_mapping.keys():
-            if old_tag in tag_to_files:
-                files_to_update.update(tag_to_files[old_tag])
-        
-        logger.info(f"Need to update {len(files_to_update)} files")
-        
-        updated_successfully = 0
-        failed = 0
-        
-        for file_path_str in files_to_update:
+        for img in image_files:
             try:
-                file_path = Path(file_path_str)
-                if not file_path.exists():
-                    logger.warning(f"File no longer exists: {file_path}")
-                    failed += 1
+                tags = read_xmp_tags(img)
+                for tag in tags:
+                    tag_to_files[tag].add(str(img))
+                    counter[tag] += 1
+            except Exception as e:
+                logger.error(f"Error reading tags from {img}: {e}")
+
+        logger.info(
+            f"Collected {len(counter)} unique tags "
+            f"from {len(image_files)} images"
+        )
+        return dict(tag_to_files), dict(counter)
+
+    # ------------------------------------------------------------------
+    # Apply changes
+    # ------------------------------------------------------------------
+
+    def apply_tag_changes(
+        self,
+        tag_mapping: Dict[str, str],
+        tag_to_files: Dict[str, Set[str]],
+    ) -> Dict[str, int]:
+        """Rewrite XMP tags on all affected images.
+
+        Args:
+            tag_mapping: old_tag → new_tag mapping.
+            tag_to_files: tag → set of file path strings.
+
+        Returns:
+            Dict with ``files_updated``, ``files_failed``,
+            ``total_files_processed``.
+        """
+        files_to_update: Set[str] = set()
+        for old_tag in tag_mapping:
+            files_to_update.update(tag_to_files.get(old_tag, set()))
+
+        logger.info(f"Updating {len(files_to_update)} files")
+
+        updated = 0
+        failed = 0
+
+        for fp_str in files_to_update:
+            fp = Path(fp_str)
+            if not fp.exists():
+                logger.warning(f"File missing: {fp}")
+                failed += 1
+                continue
+
+            try:
+                current = read_xmp_tags(fp)
+                if not current:
                     continue
-                
-                # Get current tags
-                current_tags = self.get_existing_xmp_tags(file_path)
-                if not current_tags:
-                    logger.debug(f"No tags found in {file_path}, skipping")
-                    continue
-                
-                # Apply mapping to tags
-                updated_tags = []
-                changes_made = False
-                
-                for tag in current_tags:
-                    if tag in tag_mapping:
-                        new_tag = tag_mapping[tag]
-                        updated_tags.append(new_tag)
-                        changes_made = True
-                        logger.debug(f"Changed '{tag}' to '{new_tag}' in {file_path}")
-                    else:
-                        updated_tags.append(tag)
-                
-                # Remove duplicates while preserving order
-                final_tags = []
-                seen = set()
-                for tag in updated_tags:
-                    if tag not in seen:
-                        final_tags.append(tag)
-                        seen.add(tag)
-                
-                if changes_made:
-                    # Write updated tags back to the image
-                    if self.write_tags_to_xmp(file_path, final_tags):
-                        updated_successfully += 1
-                        logger.info(f"Updated tags in {file_path}")
+
+                new_tags: List[str] = []
+                seen: Set[str] = set()
+                changed = False
+                for tag in current:
+                    replacement = tag_mapping.get(tag, tag)
+                    if replacement != tag:
+                        changed = True
+                    if replacement not in seen:
+                        new_tags.append(replacement)
+                        seen.add(replacement)
+
+                if changed:
+                    if write_xmp_tags(fp, new_tags):
+                        updated += 1
                     else:
                         failed += 1
-                        logger.error(f"Failed to update tags in {file_path}")
-                else:
-                    logger.debug(f"No changes needed for {file_path}")
-                    
             except Exception as e:
-                logger.error(f"Error updating {file_path_str}: {e}")
+                logger.error(f"Error updating {fp}: {e}")
                 failed += 1
-        
+
         return {
-            "files_updated": updated_successfully,
+            "files_updated": updated,
             "files_failed": failed,
-            "total_files_processed": len(files_to_update)
+            "total_files_processed": len(files_to_update),
         }
 
-    def save_deduplication_report(self, output_path: Path, tag_mapping: Dict[str, str], 
-                                tag_to_files: Dict[str, Set[str]], tag_frequencies: Dict[str, int],
-                                results: Dict[str, int]):
-        """Save a detailed report of the deduplication process."""
-        # Create detailed cluster information
+    # ------------------------------------------------------------------
+    # Reporting
+    # ------------------------------------------------------------------
+
+    def save_report(
+        self,
+        output_path: Path,
+        tag_mapping: Dict[str, str],
+        tag_to_files: Dict[str, Set[str]],
+        freqs: Dict[str, int],
+        results: Dict[str, int],
+    ) -> None:
+        """Write a JSON report of the deduplication run.
+
+        Args:
+            output_path: File path for the report.
+            tag_mapping: old → new mapping.
+            tag_to_files: tag → file set.
+            freqs: tag → frequency.
+            results: Processing result counters.
+        """
         clusters_info: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-        for old_tag, new_tag in tag_mapping.items():
-            clusters_info[new_tag].append({
-                "old_tag": old_tag,
-                "frequency": tag_frequencies.get(old_tag, 0),
-                "files_affected": len(tag_to_files.get(old_tag, set()))
+        for old, new in tag_mapping.items():
+            clusters_info[new].append({
+                "old_tag": old,
+                "frequency": freqs.get(old, 0),
+                "files_affected": len(tag_to_files.get(old, set())),
             })
-        
+
         report = {
             "configuration": {
                 "embedding_model": self.embedding_model,
                 "similarity_threshold": self.similarity_threshold,
                 "min_cluster_size": self.min_cluster_size,
-                "batch_size": self.batch_size
+                "batch_size": self.batch_size,
             },
             "tag_mapping": tag_mapping,
             "clusters": {
-                representative_tag: {
-                    "representative_tag": representative_tag,
-                    "merged_tags": cluster_tags,
-                    "total_frequency": sum(tag_info["frequency"] for tag_info in cluster_tags),
-                    "total_files_affected": sum(tag_info["files_affected"] for tag_info in cluster_tags)
+                rep: {
+                    "representative_tag": rep,
+                    "merged_tags": info,
+                    "total_frequency": sum(i["frequency"] for i in info),
+                    "total_files_affected": sum(
+                        i["files_affected"] for i in info
+                    ),
                 }
-                for representative_tag, cluster_tags in clusters_info.items()
+                for rep, info in clusters_info.items()
             },
             "results": results,
             "summary": {
-                "total_unique_tags_before": len(tag_frequencies),
+                "total_unique_tags_before": len(freqs),
                 "total_tags_merged": len(tag_mapping),
                 "total_clusters_created": len(clusters_info),
-                "total_files_affected": results.get("total_files_processed", 0),
-                "files_updated_successfully": results.get("files_updated", 0),
+                "total_files_affected": results.get(
+                    "total_files_processed", 0
+                ),
+                "files_updated_successfully": results.get(
+                    "files_updated", 0
+                ),
                 "files_failed": results.get("files_failed", 0),
-                "embedding_cache_size": len(self.embedding_cache)
-            }
+                "embedding_cache_size": len(self.embedding_cache),
+            },
         }
-        
+
         try:
-            with open(output_path, 'w', encoding='utf-8') as f:
-                json.dump(report, f, indent=2, ensure_ascii=False, default=str)
-            logger.info(f"Deduplication report saved to: {output_path}")
+            with open(output_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    report, f, indent=2, ensure_ascii=False, default=str
+                )
+            logger.info(f"Report saved to {output_path}")
         except Exception as e:
             logger.error(f"Failed to save report: {e}")
 
-    def run_deduplication(self, input_dir: Path, dry_run: bool = False) -> bool:
-        """Run the complete embedding-based deduplication process."""
-        logger.info("Starting embedding-based tag deduplication process...")
-        
-        # Step 1: Collect all tags
-        tag_to_files, tag_frequencies = self.collect_all_tags(input_dir)
-        
-        if not tag_frequencies:
-            logger.warning("No tags found in any images. Nothing to deduplicate.")
-            return False
-        
-        logger.info(f"Found {len(tag_frequencies)} unique tags across all images")
-        
-        # Step 2: Create embedding-based tag mapping
-        unique_tags = list(tag_frequencies.keys())
-        tag_mapping = self.create_tag_mapping(unique_tags, tag_frequencies)
-        
-        if not tag_mapping:
-            logger.info("No similar tags found. All tags are already unique.")
-            return True
-        
-        # Display proposed changes
-        logger.info("Proposed tag changes based on embedding similarity:")
-        for old_tag, new_tag in sorted(tag_mapping.items()):
-            affected_files = len(tag_to_files.get(old_tag, set()))
-            old_freq = tag_frequencies.get(old_tag, 0)
-            new_freq = tag_frequencies.get(new_tag, 0)
-            logger.info(f"  '{old_tag}' (freq: {old_freq}) -> '{new_tag}' (freq: {new_freq}) "
-                       f"(affects {affected_files} files)")
-        
-        if dry_run:
-            logger.info("Dry run mode - no changes will be applied")
-            # Still save a report for dry run
-            report_path = input_dir / "tag_deduplication_report_dryrun.json"
-            dummy_results = {"files_updated": 0, "files_failed": 0, "total_files_processed": 0}
-            self.save_deduplication_report(report_path, tag_mapping, tag_to_files, 
-                                         tag_frequencies, dummy_results)
-            return True
-        
-        # Step 3: Apply changes
-        results = self.apply_tag_changes(input_dir, tag_mapping, tag_to_files)
-        
-        # Step 4: Save report
-        report_path = input_dir / "tag_deduplication_report_embedding.json"
-        self.save_deduplication_report(report_path, tag_mapping, tag_to_files, 
-                                     tag_frequencies, results)
-        
-        # Summary
-        logger.info("=== Embedding-Based Deduplication Complete ===")
-        logger.info(f"Tags merged: {len(tag_mapping)}")
-        logger.info(f"Clusters created: {len(set(tag_mapping.values()))}")
-        logger.info(f"Files updated successfully: {results['files_updated']}")
-        logger.info(f"Files failed: {results['files_failed']}")
-        logger.info(f"Total files processed: {results['total_files_processed']}")
-        logger.info(f"Embeddings cached: {len(self.embedding_cache)}")
-        
-        return results['files_failed'] == 0
+    # ------------------------------------------------------------------
+    # Main workflow
+    # ------------------------------------------------------------------
 
-def main():
-    """Main function to run the embedding-based tag deduplicator."""
+    def run(self, input_dir: Path, dry_run: bool = False) -> bool:
+        """Execute the full deduplication pipeline.
+
+        Args:
+            input_dir: Root image directory.
+            dry_run: If True, only report – do not modify files.
+
+        Returns:
+            True when no failures occurred.
+        """
+        logger.info("Starting embedding-based tag deduplication …")
+
+        tag_to_files, freqs = self.collect_all_tags(input_dir)
+        if not freqs:
+            logger.warning("No tags found. Nothing to deduplicate.")
+            return False
+
+        mapping = self.create_tag_mapping(list(freqs.keys()), freqs)
+        if not mapping:
+            logger.info("All tags are already unique – nothing to do.")
+            return True
+
+        # Log proposed changes
+        for old, new in sorted(mapping.items()):
+            logger.info(
+                f"  '{old}' (freq={freqs.get(old, 0)}) → "
+                f"'{new}' (freq={freqs.get(new, 0)}), "
+                f"affects {len(tag_to_files.get(old, set()))} files"
+            )
+
+        if dry_run:
+            logger.info("Dry-run mode – no files modified.")
+            report_path = input_dir / "tag_deduplication_report_dryrun.json"
+            dummy = {
+                "files_updated": 0,
+                "files_failed": 0,
+                "total_files_processed": 0,
+            }
+            self.save_report(
+                report_path, mapping, tag_to_files, freqs, dummy
+            )
+            return True
+
+        results = self.apply_tag_changes(mapping, tag_to_files)
+
+        report_path = input_dir / "tag_deduplication_report_embedding.json"
+        self.save_report(report_path, mapping, tag_to_files, freqs, results)
+
+        logger.info("=== Deduplication Complete ===")
+        logger.info(f"Tags merged:       {len(mapping)}")
+        logger.info(f"Clusters:          {len(set(mapping.values()))}")
+        logger.info(f"Files updated:     {results['files_updated']}")
+        logger.info(f"Files failed:      {results['files_failed']}")
+        logger.info(f"Embeddings cached: {len(self.embedding_cache)}")
+
+        return results["files_failed"] == 0
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    """Entry point for the tag deduplicator CLI."""
     parser = argparse.ArgumentParser(
-        description="Deduplicate similar tags across images using text embeddings."
+        description=(
+            "Deduplicate semantically similar image tags using text "
+            "embeddings and DBSCAN clustering."
+        ),
     )
-    parser.add_argument("input_dir", help="Input directory containing images with tags.")
-    parser.add_argument("--embedding-url", default="http://localhost:1234", 
-                       help="Embedding API URL.")
-    parser.add_argument("--embedding-model", default="text-embedding-nomic-embed-text-v1.5",
-                       help="Embedding model name.")
-    parser.add_argument("--similarity-threshold", type=float, default=0.85,
-                       help="Cosine similarity threshold for grouping tags (0.0-1.0).")
-    parser.add_argument("--min-cluster-size", type=int, default=2,
-                       help="Minimum number of tags required to form a cluster.")
-    parser.add_argument("--batch-size", type=int, default=100,
-                       help="Number of tags to process in each embedding batch.")
-    parser.add_argument("--dry-run", action="store_true", 
-                       help="Show proposed changes without applying them.")
-    parser.add_argument("-v", "--verbose", action="store_true", 
-                       help="Enable verbose logging.")
-    
+    parser.add_argument(
+        "input_dir",
+        help="Directory containing tagged images (scanned recursively).",
+    )
+    parser.add_argument(
+        "--embedding-url",
+        default="http://localhost:1234",
+        help="Base URL of the embedding API server (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--embedding-model",
+        default="text-embedding-nomic-embed-text-v1.5",
+        help="Embedding model identifier (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--similarity-threshold",
+        type=float,
+        default=0.85,
+        help=(
+            "Cosine similarity threshold for grouping tags, "
+            "range 0.0–1.0 (default: %(default)s)."
+        ),
+    )
+    parser.add_argument(
+        "--min-cluster-size",
+        type=int,
+        default=2,
+        help=(
+            "Minimum number of tags required to form a cluster "
+            "(default: %(default)s)."
+        ),
+    )
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=100,
+        help=(
+            "Number of tags sent per embedding API request "
+            "(default: %(default)s)."
+        ),
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report proposed changes without modifying any files.",
+    )
+    parser.add_argument(
+        "-v", "--verbose",
+        action="store_true",
+        help="Enable debug-level logging output.",
+    )
+
     args = parser.parse_args()
-    
+
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
-        
+
     deduplicator = EmbeddingTagDeduplicator(
         embedding_api_url=args.embedding_url,
         embedding_model=args.embedding_model,
         similarity_threshold=args.similarity_threshold,
         min_cluster_size=args.min_cluster_size,
-        batch_size=args.batch_size
+        batch_size=args.batch_size,
     )
-    
+
     input_path = Path(args.input_dir)
-    
     if not input_path.is_dir():
-        logger.error(f"Input path is not a valid directory: {input_path}")
-        return 1
-        
-    try:
-        success = deduplicator.run_deduplication(input_path, dry_run=args.dry_run)
-        return 0 if success else 1
-            
-    except KeyboardInterrupt:
-        logger.info("Processing interrupted by user.")
-        return 1
-    except Exception as e:
-        logger.error(f"An unexpected error occurred: {e}")
+        logger.error(f"Not a valid directory: {input_path}")
         return 1
 
+    try:
+        success = deduplicator.run(input_path, dry_run=args.dry_run)
+        return 0 if success else 1
+    except KeyboardInterrupt:
+        logger.info("Interrupted by user.")
+        return 1
+    except Exception as e:
+        logger.error(f"Unexpected error: {e}")
+        return 1
+
+
 if __name__ == "__main__":
-    exit(main())
+    sys.exit(main())
