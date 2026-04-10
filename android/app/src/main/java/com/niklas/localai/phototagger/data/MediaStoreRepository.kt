@@ -27,6 +27,8 @@ class MediaStoreRepository(private val context: Context) {
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.MIME_TYPE,
             MediaStore.Images.Media.DATE_ADDED,
+            MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
         )
 
         val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
@@ -42,6 +44,8 @@ class MediaStoreRepository(private val context: Context) {
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
             val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+            val modifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+            val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
@@ -53,6 +57,8 @@ class MediaStoreRepository(private val context: Context) {
                         displayName = cursor.getString(nameCol) ?: "unknown",
                         mimeType = cursor.getString(mimeCol) ?: "image/jpeg",
                         dateAdded = cursor.getLong(dateCol),
+                        dateModified = cursor.getLong(modifiedCol),
+                        bucketName = cursor.getString(bucketCol) ?: "Other",
                     )
                 )
             }
@@ -88,6 +94,23 @@ class MediaStoreRepository(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return MediaStore.createWriteRequest(contentResolver, uris)
     }
+
+    /**
+     * Query the DATE_MODIFIED value for a single URI from MediaStore.
+     * Returns 0 if the query fails or the URI is not found.
+     */
+    fun queryDateModified(uri: Uri): Long =
+        try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Images.Media.DATE_MODIFIED),
+                null, null, null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else 0L
+            } ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
 
     val contentResolver: ContentResolver get() = context.contentResolver
 }

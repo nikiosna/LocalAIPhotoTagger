@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.niklas.localai.phototagger.data.AiApiRepository
 import com.niklas.localai.phototagger.data.MediaStoreRepository
+import com.niklas.localai.phototagger.data.MetadataCache
 import com.niklas.localai.phototagger.data.MetadataRepository
 import com.niklas.localai.phototagger.data.SettingsRepository
 import com.niklas.localai.phototagger.data.model.Photo
@@ -36,6 +37,7 @@ class TaggingViewModel(
     private val mediaStoreRepository: MediaStoreRepository,
     private val aiApiRepository: AiApiRepository,
     private val metadataRepository: MetadataRepository,
+    private val metadataCache: MetadataCache,
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
 
@@ -105,7 +107,7 @@ class TaggingViewModel(
                 currentFileName = photo.displayName,
             )
 
-            if (settings.skipTagged && metadataRepository.isAlreadyTagged(photo.contentUri)) {
+            if (settings.skipTagged && metadataRepository.isAlreadyTagged(photo.contentUri, photo.dateModified)) {
                 Log.i(TAG, "Skipping already-tagged: ${photo.displayName}")
                 skipped++
                 _uiState.value = _uiState.value.copy(skippedCount = skipped)
@@ -160,6 +162,7 @@ class TaggingViewModelFactory(
     private val mediaStoreRepository: MediaStoreRepository,
     private val aiApiRepository: AiApiRepository,
     private val metadataRepository: MetadataRepository,
+    private val metadataCache: MetadataCache,
     private val settingsRepository: SettingsRepository,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -168,6 +171,7 @@ class TaggingViewModelFactory(
             mediaStoreRepository,
             aiApiRepository,
             metadataRepository,
+            metadataCache,
             settingsRepository,
         ) as T
     }

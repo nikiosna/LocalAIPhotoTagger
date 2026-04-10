@@ -8,4 +8,6 @@ data class Photo(
     val displayName: String,
     val mimeType: String,
     val dateAdded: Long,
+    val dateModified: Long = 0L,
+    val bucketName: String = "Other",
 )

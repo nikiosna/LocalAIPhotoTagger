@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.niklas.localai.phototagger.data.AiApiRepository
 import com.niklas.localai.phototagger.data.MediaStoreRepository
+import com.niklas.localai.phototagger.data.MetadataCache
 import com.niklas.localai.phototagger.data.MetadataRepository
 import com.niklas.localai.phototagger.data.SettingsRepository
 
@@ -44,12 +45,13 @@ fun TaggingScreen(
     mediaStoreRepository: MediaStoreRepository,
     aiApiRepository: AiApiRepository,
     metadataRepository: MetadataRepository,
+    metadataCache: MetadataCache,
     settingsRepository: SettingsRepository,
     onDone: () -> Unit,
 ) {
     val vm: TaggingViewModel = viewModel(
         factory = TaggingViewModelFactory(
-            mediaStoreRepository, aiApiRepository, metadataRepository, settingsRepository
+            mediaStoreRepository, aiApiRepository, metadataRepository, metadataCache, settingsRepository
         )
     )
     val state by vm.uiState.collectAsState()
