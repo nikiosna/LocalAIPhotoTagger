@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Allow cleartext HTTP for local network AI servers (LM Studio / Ollama).
+    This app is a local developer tool — it only connects to addresses the
+    user explicitly configures in Settings.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
