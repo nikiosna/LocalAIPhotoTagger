@@ -16,8 +16,8 @@ private const val MARKER_SOI = 0xD8.toByte()
 // XMP namespace identifier prepended to XMP XML in an APP1 segment
 private val XMP_NAMESPACE_BYTES = "http://ns.adobe.com/xap/1.0/\u0000".toByteArray(Charsets.UTF_8)
 
-const val CREATOR_TOOL_PREFIX = "LocalAIPhotoTagger"
-const val APP_VERSION = "1.0.0"
+const val CREATOR_TOOL_PREFIX = "AIPhotoTaggerApp"
+const val APP_VERSION = "0.1"
 
 // XML namespaces
 private const val NS_DC = "http://purl.org/dc/elements/1.1/"
