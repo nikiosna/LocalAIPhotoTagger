@@ -1,3 +1,7 @@
+> **Disclaimer:** Just another AI slop project, mainly created for personal use. Manage your expectations accordingly.
+
+> **Status:** Active development has moved to the **[Android app](android/)**, which connects to a remote LM Studio instance to tag photos directly from your phone. The Python scripts below remain functional and are kept for desktop/server use.
+
 # Local AI Photo Tagger
 
 A suite of Python scripts that automate organising and tagging a local photo library using a local AI model. Images are analysed by a vision-language model that generates keyword tags and a short description, which are then written directly into standard image metadata fields.

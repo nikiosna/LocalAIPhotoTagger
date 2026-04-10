@@ -27,18 +27,19 @@ Build config: AGP 8.9.2, Kotlin 2.0.0, compileSdk/targetSdk 34, minSdk 26, Java 
 
 ### Layers
 
-- **UI** — Compose screens + ViewModels in `ui/{gallery,tagging,detail,settings}/`
+- **UI** — Compose screens + ViewModels in `ui/{gallery,tagging,detail,settings}/`; the gallery has three tabs (All Photos, Folders, Tags) with drill-down into `FolderDetailScreen` and `TagDetailScreen`
 - **Repositories** (`data/`) — one per data source, injected manually via `MainActivity`
   - `MediaStoreRepository` — reads photo list and writes XMP back to files via MediaStore
   - `AiApiRepository` — HTTP calls to the OpenAI-compatible vision API (OkHttp)
   - `MetadataRepository` — reads existing XMP tags/description from image files
+  - `MetadataCache` (interface) / `JsonMetadataCache` (impl) — in-memory + JSON-persisted cache keyed by URI; invalidated when a file's `dateModified` changes
   - `SettingsRepository` — persists API URL, model name, and toggle preferences via DataStore
-- **Models** (`data/model/`) — `Photo`, `TaggingResult`, `AppSettings`
+- **Models** (`data/model/`) — `Photo`, `TaggingResult`, `AppSettings`, `PhotoMetadataEntry`, `FolderGroup`, `TagGroup`
 - **Utilities** (`util/XmpUtils.kt`) — binary JPEG parsing to extract/inject the XMP APP1 segment, and XMP XML building/reading
 
-### Navigation (4 screens)
+### Navigation (6 screens)
 
-`Gallery` (start) → `Tagging` (batch job with live progress) / `PhotoDetail` / `Settings`
+`Gallery` (start) → `Tagging` (batch job with live progress) / `PhotoDetail` / `FolderDetail` / `TagDetail` / `Settings`
 
 ### Key data flow for batch tagging
 
