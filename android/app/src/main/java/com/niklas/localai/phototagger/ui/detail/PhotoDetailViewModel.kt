@@ -81,6 +81,7 @@ class PhotoDetailViewModel(
                 uri = photoUri,
                 apiUrl = settings.apiUrl,
                 model = settings.model,
+                prompt = settings.prompt,
             )
 
             if (queryResult.isFailure) {

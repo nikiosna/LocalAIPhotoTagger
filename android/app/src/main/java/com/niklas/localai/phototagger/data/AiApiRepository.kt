@@ -16,21 +16,6 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "AiApiRepository"
 
-private val TAG_PROMPT = """
-Analyze the image and return a JSON object with:
-
-1. "tags" – a list of concise, descriptive keyword strings useful for searching
-   and categorizing the image.
-2. "description" – a short one- or two-sentence caption describing the image.
-
-Example:
-{
-  "tags": ["Sunset", "Beach", "Ocean"],
-  "description": "A golden sunset over a calm ocean beach."
-}
-
-The result MUST be a valid JSON object and nothing else.
-""".trimIndent()
 
 class AiApiRepository(
     private val mediaStoreRepository: MediaStoreRepository,
@@ -45,6 +30,7 @@ class AiApiRepository(
         uri: Uri,
         apiUrl: String,
         model: String,
+        prompt: String,
     ): Result<TaggingResult> = withContext(Dispatchers.IO) {
         val imageBytes = mediaStoreRepository.openBytes(uri)
             ?: return@withContext Result.failure(Exception("Could not read image bytes"))
@@ -59,7 +45,7 @@ class AiApiRepository(
                     put("content", JSONArray().apply {
                         put(JSONObject().apply {
                             put("type", "text")
-                            put("text", TAG_PROMPT)
+                            put("text", prompt)
                         })
                         put(JSONObject().apply {
                             put("type", "image_url")

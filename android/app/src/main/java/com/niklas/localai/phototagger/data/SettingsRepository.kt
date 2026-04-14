@@ -17,7 +17,26 @@ data class AppSettings(
     val model: String = "google/gemma-4",
     val skipTagged: Boolean = false,
     val appendTags: Boolean = false,
-)
+    val prompt: String = DEFAULT_PROMPT,
+) {
+    companion object {
+        val DEFAULT_PROMPT = """
+Analyze the image and return a JSON object with:
+
+1. "tags" – a list of concise, descriptive keyword strings useful for searching
+   and categorizing the image.
+2. "description" – a short one- or two-sentence caption describing the image.
+
+Example:
+{
+  "tags": ["Sunset", "Beach", "Ocean"],
+  "description": "A golden sunset over a calm ocean beach."
+}
+
+The result MUST be a valid JSON object and nothing else.
+        """.trimIndent()
+    }
+}
 
 class SettingsRepository(private val context: Context) {
     private object Keys {
@@ -25,6 +44,7 @@ class SettingsRepository(private val context: Context) {
         val MODEL = stringPreferencesKey("model")
         val SKIP_TAGGED = booleanPreferencesKey("skip_tagged")
         val APPEND_TAGS = booleanPreferencesKey("append_tags")
+        val PROMPT = stringPreferencesKey("prompt")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -33,6 +53,7 @@ class SettingsRepository(private val context: Context) {
             model = prefs[Keys.MODEL] ?: AppSettings().model,
             skipTagged = prefs[Keys.SKIP_TAGGED] ?: false,
             appendTags = prefs[Keys.APPEND_TAGS] ?: false,
+            prompt = prefs[Keys.PROMPT] ?: AppSettings.DEFAULT_PROMPT,
         )
     }
 
@@ -42,6 +63,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MODEL] = settings.model
             prefs[Keys.SKIP_TAGGED] = settings.skipTagged
             prefs[Keys.APPEND_TAGS] = settings.appendTags
+            prefs[Keys.PROMPT] = settings.prompt
         }
     }
 }

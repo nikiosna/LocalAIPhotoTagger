@@ -120,6 +120,7 @@ class TaggingViewModel(
                 uri = photo.contentUri,
                 apiUrl = settings.apiUrl,
                 model = settings.model,
+                prompt = settings.prompt,
             )
 
             if (queryResult.isFailure) {

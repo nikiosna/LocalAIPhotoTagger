@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.niklas.localai.phototagger.data.AppSettings
+import com.niklas.localai.phototagger.data.AppSettings.Companion.DEFAULT_PROMPT
 import com.niklas.localai.phototagger.data.SettingsRepository
 import kotlinx.coroutines.launch
 
@@ -49,6 +53,7 @@ fun SettingsScreen(
     var model by remember(savedSettings.model) { mutableStateOf(savedSettings.model) }
     var skipTagged by remember(savedSettings.skipTagged) { mutableStateOf(savedSettings.skipTagged) }
     var appendTags by remember(savedSettings.appendTags) { mutableStateOf(savedSettings.appendTags) }
+    var prompt by remember(savedSettings.prompt) { mutableStateOf(savedSettings.prompt) }
 
     Scaffold(
         topBar = {
@@ -66,7 +71,8 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(24.dp),
+                .padding(24.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("AI Server", style = MaterialTheme.typography.titleMedium)
@@ -107,7 +113,28 @@ fun SettingsScreen(
                 onCheckedChange = { appendTags = it },
             )
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Prompt", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { prompt = DEFAULT_PROMPT }) {
+                    Text("Reset to default")
+                }
+            }
+
+            OutlinedTextField(
+                value = prompt,
+                onValueChange = { prompt = it },
+                label = { Text("Prompt") },
+                minLines = 5,
+                maxLines = 12,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(8.dp))
 
             Button(
                 onClick = {
@@ -118,6 +145,7 @@ fun SettingsScreen(
                                 model = model.trim(),
                                 skipTagged = skipTagged,
                                 appendTags = appendTags,
+                                prompt = prompt.trim(),
                             )
                         )
                         onBack()
