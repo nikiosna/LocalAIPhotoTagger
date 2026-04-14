@@ -3,6 +3,12 @@
 # Local configuration file (sdk path, etc)
 local.properties
 
+# Android signing — never commit these
+android/keystore.properties
+android/release.jks
+*.jks
+*.keystore
+
 # Heap dump files
 *.hprof
 
