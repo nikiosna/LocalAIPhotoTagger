@@ -8,21 +8,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -33,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.niklas.localai.phototagger.data.AppSettings
@@ -54,6 +59,9 @@ fun SettingsScreen(
     var skipTagged by remember(savedSettings.skipTagged) { mutableStateOf(savedSettings.skipTagged) }
     var appendTags by remember(savedSettings.appendTags) { mutableStateOf(savedSettings.appendTags) }
     var prompt by remember(savedSettings.prompt) { mutableStateOf(savedSettings.prompt) }
+
+    var urlMenuExpanded by remember { mutableStateOf(false) }
+    val urlHistory = savedSettings.urlHistory.filter { it != apiUrl }
 
     Scaffold(
         topBar = {
@@ -77,15 +85,42 @@ fun SettingsScreen(
         ) {
             Text("AI Server", style = MaterialTheme.typography.titleMedium)
 
-            OutlinedTextField(
-                value = apiUrl,
-                onValueChange = { apiUrl = it },
-                label = { Text("API URL") },
-                placeholder = { Text("http://192.168.1.x:1234") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            ExposedDropdownMenuBox(
+                expanded = urlMenuExpanded && urlHistory.isNotEmpty(),
+                onExpandedChange = { urlMenuExpanded = it },
+            ) {
+                OutlinedTextField(
+                    value = apiUrl,
+                    onValueChange = { apiUrl = it },
+                    label = { Text("API URL") },
+                    placeholder = { Text("http://192.168.1.x:1234") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true,
+                    trailingIcon = {
+                        if (urlHistory.isNotEmpty()) {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = urlMenuExpanded)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .menuAnchor(MenuAnchorType.PrimaryEditable)
+                        .onFocusChanged { if (it.isFocused) urlMenuExpanded = true },
+                )
+                ExposedDropdownMenu(
+                    expanded = urlMenuExpanded && urlHistory.isNotEmpty(),
+                    onDismissRequest = { urlMenuExpanded = false },
+                ) {
+                    urlHistory.forEach { url ->
+                        DropdownMenuItem(
+                            text = { Text(url, style = MaterialTheme.typography.bodyMedium) },
+                            onClick = {
+                                apiUrl = url
+                                urlMenuExpanded = false
+                            },
+                        )
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = model,
@@ -146,6 +181,7 @@ fun SettingsScreen(
                                 skipTagged = skipTagged,
                                 appendTags = appendTags,
                                 prompt = prompt.trim(),
+                                urlHistory = savedSettings.urlHistory,
                             )
                         )
                         onBack()

@@ -18,6 +18,7 @@ data class AppSettings(
     val skipTagged: Boolean = false,
     val appendTags: Boolean = false,
     val prompt: String = DEFAULT_PROMPT,
+    val urlHistory: List<String> = emptyList(),
 ) {
     companion object {
         val DEFAULT_PROMPT = """
@@ -45,6 +46,7 @@ class SettingsRepository(private val context: Context) {
         val SKIP_TAGGED = booleanPreferencesKey("skip_tagged")
         val APPEND_TAGS = booleanPreferencesKey("append_tags")
         val PROMPT = stringPreferencesKey("prompt")
+        val URL_HISTORY = stringPreferencesKey("url_history")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -54,16 +56,26 @@ class SettingsRepository(private val context: Context) {
             skipTagged = prefs[Keys.SKIP_TAGGED] ?: false,
             appendTags = prefs[Keys.APPEND_TAGS] ?: false,
             prompt = prefs[Keys.PROMPT] ?: AppSettings.DEFAULT_PROMPT,
+            urlHistory = prefs[Keys.URL_HISTORY]
+                ?.split("\n")
+                ?.filter { it.isNotBlank() }
+                ?: emptyList(),
         )
     }
 
     suspend fun save(settings: AppSettings) {
+        val newUrl = settings.apiUrl.trim()
+        val updatedHistory = (listOf(newUrl) + settings.urlHistory)
+            .distinct()
+            .filter { it.isNotBlank() }
+            .take(5)
         context.dataStore.edit { prefs ->
-            prefs[Keys.API_URL] = settings.apiUrl
+            prefs[Keys.API_URL] = newUrl
             prefs[Keys.MODEL] = settings.model
             prefs[Keys.SKIP_TAGGED] = settings.skipTagged
             prefs[Keys.APPEND_TAGS] = settings.appendTags
             prefs[Keys.PROMPT] = settings.prompt
+            prefs[Keys.URL_HISTORY] = updatedHistory.joinToString("\n")
         }
     }
 }
