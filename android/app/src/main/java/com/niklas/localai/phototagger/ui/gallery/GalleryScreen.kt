@@ -88,7 +88,7 @@ fun GalleryScreen(
             )
         },
         floatingActionButton = {
-            if (state.permissionGranted && state.photos.isNotEmpty()) {
+            if (state.permissionGranted && state.photos.isNotEmpty() && state.selectedTab == GalleryTab.ALL) {
                 ExtendedFloatingActionButton(
                     onClick = onNavigateToTagging,
                     icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },

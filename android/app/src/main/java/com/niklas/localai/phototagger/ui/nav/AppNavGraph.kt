@@ -3,9 +3,11 @@ package com.niklas.localai.phototagger.ui.nav
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.niklas.localai.phototagger.data.AiApiRepository
 import com.niklas.localai.phototagger.data.MediaStoreRepository
 import com.niklas.localai.phototagger.data.MetadataCache
@@ -21,7 +23,10 @@ import com.niklas.localai.phototagger.ui.tagging.TaggingScreen
 sealed class Screen(val route: String) {
     object Gallery : Screen("gallery")
     object Settings : Screen("settings")
-    object Tagging : Screen("tagging")
+    object Tagging : Screen("tagging?bucket={bucket}") {
+        fun createRoute(bucketName: String? = null) =
+            if (bucketName != null) "tagging?bucket=${Uri.encode(bucketName)}" else "tagging"
+    }
     object PhotoDetail : Screen("detail/{photoId}") {
         fun createRoute(photoId: Long) = "detail/$photoId"
     }
@@ -49,7 +54,7 @@ fun AppNavGraph(
                 metadataRepository = metadataRepository,
                 metadataCache = metadataCache,
                 onNavigateToSettings = { navController.navigate(Screen.Settings.route) },
-                onNavigateToTagging = { navController.navigate(Screen.Tagging.route) },
+                onNavigateToTagging = { navController.navigate(Screen.Tagging.createRoute()) },
                 onPhotoClick = { photo ->
                     navController.navigate(Screen.PhotoDetail.createRoute(photo.id))
                 },
@@ -67,7 +72,11 @@ fun AppNavGraph(
                 onBack = { navController.popBackStack() },
             )
         }
-        composable(Screen.Tagging.route) {
+        composable(
+            route = Screen.Tagging.route,
+            arguments = listOf(navArgument("bucket") { type = NavType.StringType; nullable = true; defaultValue = null }),
+        ) { backStackEntry ->
+            val bucket = backStackEntry.arguments?.getString("bucket")?.let { Uri.decode(it) }
             TaggingScreen(
                 mediaStoreRepository = mediaStoreRepository,
                 aiApiRepository = aiApiRepository,
@@ -75,6 +84,7 @@ fun AppNavGraph(
                 metadataCache = metadataCache,
                 settingsRepository = settingsRepository,
                 onDone = { navController.popBackStack() },
+                bucketName = bucket,
             )
         }
         composable(Screen.PhotoDetail.route) { backStackEntry ->
@@ -99,6 +109,9 @@ fun AppNavGraph(
                 metadataCache = metadataCache,
                 onPhotoClick = { photo ->
                     navController.navigate(Screen.PhotoDetail.createRoute(photo.id))
+                },
+                onTagFolder = {
+                    navController.navigate(Screen.Tagging.createRoute(bucketName))
                 },
                 onBack = { navController.popBackStack() },
             )

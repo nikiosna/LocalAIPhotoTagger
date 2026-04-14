@@ -39,6 +39,7 @@ class TaggingViewModel(
     private val metadataRepository: MetadataRepository,
     private val metadataCache: MetadataCache,
     private val settingsRepository: SettingsRepository,
+    private val bucketName: String? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TaggingUiState())
@@ -54,7 +55,8 @@ class TaggingViewModel(
     fun prepare() {
         if (_uiState.value.isRunning || _uiState.value.pendingWritePermission != null) return
         viewModelScope.launch {
-            val photos = mediaStoreRepository.loadPhotos()
+            val all = mediaStoreRepository.loadPhotos()
+            val photos = if (bucketName != null) all.filter { it.bucketName == bucketName } else all
             loadedPhotos = photos
             _uiState.value = TaggingUiState(total = photos.size)
 
@@ -164,6 +166,7 @@ class TaggingViewModelFactory(
     private val metadataRepository: MetadataRepository,
     private val metadataCache: MetadataCache,
     private val settingsRepository: SettingsRepository,
+    private val bucketName: String? = null,
 ) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         @Suppress("UNCHECKED_CAST")
@@ -173,6 +176,7 @@ class TaggingViewModelFactory(
             metadataRepository,
             metadataCache,
             settingsRepository,
+            bucketName,
         ) as T
     }
 }

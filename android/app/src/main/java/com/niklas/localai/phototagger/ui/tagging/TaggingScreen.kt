@@ -48,10 +48,11 @@ fun TaggingScreen(
     metadataCache: MetadataCache,
     settingsRepository: SettingsRepository,
     onDone: () -> Unit,
+    bucketName: String? = null,
 ) {
     val vm: TaggingViewModel = viewModel(
         factory = TaggingViewModelFactory(
-            mediaStoreRepository, aiApiRepository, metadataRepository, metadataCache, settingsRepository
+            mediaStoreRepository, aiApiRepository, metadataRepository, metadataCache, settingsRepository, bucketName
         )
     )
     val state by vm.uiState.collectAsState()
@@ -78,7 +79,7 @@ fun TaggingScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Tagging Photos") })
+            TopAppBar(title = { Text(if (bucketName != null) "Tagging \"$bucketName\"" else "Tagging Photos") })
         }
     ) { padding ->
         Column(
