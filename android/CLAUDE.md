@@ -33,7 +33,7 @@ Build config: AGP 8.9.2, Kotlin 2.0.0, compileSdk/targetSdk 34, minSdk 26, Java 
   - `AiApiRepository` — HTTP calls to the OpenAI-compatible vision API (OkHttp)
   - `MetadataRepository` — reads existing XMP tags/description from image files
   - `MetadataCache` (interface) / `JsonMetadataCache` (impl) — in-memory + JSON-persisted cache keyed by URI; invalidated when a file's `dateModified` changes
-  - `SettingsRepository` — persists API URL, model name, and toggle preferences via DataStore
+  - `SettingsRepository` — persists API URL (+ last-5 history), model name, prompt, and toggle preferences via DataStore
 - **Models** (`data/model/`) — `Photo`, `TaggingResult`, `AppSettings`, `PhotoMetadataEntry`, `FolderGroup`, `TagGroup`
 - **Utilities** (`util/XmpUtils.kt`) — binary JPEG parsing to extract/inject the XMP APP1 segment, and XMP XML building/reading
 
@@ -41,11 +41,13 @@ Build config: AGP 8.9.2, Kotlin 2.0.0, compileSdk/targetSdk 34, minSdk 26, Java 
 
 `Gallery` (start) → `Tagging` (batch job with live progress) / `PhotoDetail` / `FolderDetail` / `TagDetail` / `Settings`
 
+The `Tagging` route accepts an optional `?bucket=` query param — used by the "Tag Folder" FAB in `FolderDetailScreen` to scope the job to a single folder. The "Tag All" FAB in `GalleryScreen` is only shown on the All tab.
+
 ### Key data flow for batch tagging
 
 1. `GalleryViewModel` loads photos from `MediaStoreRepository`
 2. User triggers "Tag All" → navigates to `TaggingScreen`
-3. `TaggingViewModel` iterates photos: reads existing XMP (`MetadataRepository`), sends image to AI (`AiApiRepository`), writes updated XMP back (`MediaStoreRepository` + `XmpUtils`)
+3. `TaggingViewModel` iterates photos: reads existing XMP (`MetadataRepository`), sends image + configured prompt to AI (`AiApiRepository`), writes updated XMP back (`MediaStoreRepository` + `XmpUtils`)
 4. UI shows per-photo progress (success / skip / fail counts)
 
 ### XMP handling
