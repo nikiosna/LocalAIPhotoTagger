@@ -10,6 +10,7 @@ import com.niklas.localai.phototagger.data.MediaStoreRepository
 import com.niklas.localai.phototagger.data.MetadataCache
 import com.niklas.localai.phototagger.data.MetadataRepository
 import com.niklas.localai.phototagger.data.SettingsRepository
+import com.niklas.localai.phototagger.service.TaggingService
 import com.niklas.localai.phototagger.ui.nav.AppNavGraph
 import com.niklas.localai.phototagger.ui.theme.AppTheme
 
@@ -24,6 +25,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TaggingService.createNotificationChannel(this)
         enableEdgeToEdge()
         setContent {
             AppTheme {

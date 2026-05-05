@@ -1,6 +1,10 @@
 package com.niklas.localai.phototagger.ui.tagging
 
+import android.Manifest
 import android.app.Activity
+import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,8 +34,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.niklas.localai.phototagger.data.AiApiRepository
 import com.niklas.localai.phototagger.data.MediaStoreRepository
@@ -50,9 +56,12 @@ fun TaggingScreen(
     onDone: () -> Unit,
     bucketName: String? = null,
 ) {
+    val context = LocalContext.current
+    val application = context.applicationContext as Application
+
     val vm: TaggingViewModel = viewModel(
         factory = TaggingViewModelFactory(
-            mediaStoreRepository, aiApiRepository, metadataRepository, metadataCache, settingsRepository, bucketName
+            application, mediaStoreRepository, aiApiRepository, metadataRepository, metadataCache, settingsRepository, bucketName
         )
     )
     val state by vm.uiState.collectAsState()
@@ -65,6 +74,11 @@ fun TaggingScreen(
         else vm.onWritePermissionDenied()
     }
 
+    // Request POST_NOTIFICATIONS on Android 13+ so the progress notification is visible
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* tagging starts regardless of outcome */ }
+
     // Show the write-permission dialog whenever the VM requests it
     LaunchedEffect(state.pendingWritePermission) {
         state.pendingWritePermission?.let { sender ->
@@ -72,8 +86,15 @@ fun TaggingScreen(
         }
     }
 
-    // Kick off phase 1 once
+    // Kick off phase 1 once; also request notification permission so the progress bar is visible
     LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
         vm.prepare()
     }
 
